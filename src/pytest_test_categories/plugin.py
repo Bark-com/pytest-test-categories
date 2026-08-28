@@ -98,7 +98,16 @@ from pytest_test_categories.xdist_compat import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import (
+        Generator,
+        Mapping,
+    )
+
+    from _pytest.terminal import TestShortLogReport
+
+    # What pytest_report_teststatus may return: pytest's own named tuple, or
+    # the plain (category, letter, word) triple it normalises into one.
+    TestStatus = TestShortLogReport | tuple[str, str, str | tuple[str, Mapping[str, bool]]]
 
     import pytest_test_categories.types
     from pytest_test_categories.adapters.pytest_adapter import PytestConfigAdapter as PytestConfigAdapterType
@@ -290,8 +299,12 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         test_size = discovery_service.find_test_size(item_adapter)
         if test_size:
             counts[test_size] += 1
-            # Append size label to test node ID
-            item_adapter.set_nodeid(f'{item_adapter.nodeid} {test_size.label}')
+            # Remember the label for the terminal to show. It is deliberately
+            # not written into the node ID: pytest will not accept a decorated
+            # ID back, so anything keyed on it -- re-running a printed ID,
+            # --last-failed, coverage contexts, xdist, junit-xml -- would be
+            # handed an address that no longer resolves.
+            session_state.size_labels[item_adapter.nodeid] = test_size.label
 
         # Record current size in suggestion collector (includes None for uncategorized)
         if suggestion_collector is not None:
@@ -334,6 +347,46 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         validation_service.validate_distribution(stats, warning_system, enforcement_mode, config=distribution_config)
     except DistributionViolationError as e:
         raise pytest.UsageError(str(e)) from e
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_report_teststatus(
+    report: pytest.TestReport,
+    config: pytest.Config,
+) -> Generator[None, TestShortLogReport, TestStatus]:
+    """Show the size label in the terminal without putting it in the node ID.
+
+    The label is a display concern. Writing it into the node ID makes an address
+    pytest will not accept back, which breaks re-running a printed ID,
+    ``--last-failed``, coverage contexts, xdist and junit-xml alike. Decorating
+    the status word instead keeps the label visible and the ID intact.
+
+    Args:
+        report: The report pytest is about to render.
+        config: The active pytest config, which holds the plugin state.
+
+    Returns:
+        The status pytest computed, with the size label appended to the word
+        shown in verbose output.
+
+    """
+    status = yield
+
+    if getattr(report, 'when', None) != 'call':
+        return status
+
+    label = PytestConfigAdapter(config).get_plugin_state().size_labels.get(report.nodeid)
+    if label is None:
+        return status
+
+    category, letter, word = status
+    if not word:
+        return status
+
+    if isinstance(word, tuple):
+        text, markup = word
+        return (category, letter, (f'{text} {label}', markup))
+    return (category, letter, f'{word} {label}')
 
 
 @pytest.hookimpl(hookwrapper=True)

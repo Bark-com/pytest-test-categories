@@ -449,6 +449,10 @@ class PluginState(BaseModel):
     distribution_config: object | None = None  # DistributionConfig, avoiding circular import
     # Violation tracker for hermeticity enforcement summary
     violation_tracker: object | None = None  # ViolationTracker, avoiding circular import
+    # Size label to show for each test, keyed by node ID. Kept here rather than
+    # written into the node ID itself: the label is display, the node ID is an
+    # address, and everything downstream needs the address to still resolve.
+    size_labels: dict[str, str] = {}
     # Suggestion collector for auto-categorization suggestions
     suggestion_collector: object | None = None  # SuggestionCollector, avoiding circular import
 
